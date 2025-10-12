@@ -1,5 +1,0 @@
-streamlit
-python-docx
-python-pptx
-twelvelabs
-httpx
