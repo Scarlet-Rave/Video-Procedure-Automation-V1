@@ -49,7 +49,7 @@ The screenshot uses sample data instead of real AI results. This repository prov
 
 All of the code is in `app.py`:
 
-| To change | Look for |
+| Section | File Location |
 | --- | --- |
 | Page text and upload fields | The top of the file |
 | Instructions given to the AI | `ask_for_steps_json` |
