@@ -2,9 +2,9 @@ import os
 import json
 import re
 import tempfile
-from time import sleep
+from time import monotonic, sleep
 from twelvelabs import TwelveLabs
-from twelvelabs.indexes import IndexesCreateRequestModelsItem
+from twelvelabs.types import AnalyzePromptV2, VideoContext_AssetId
 from docx import Document
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -64,46 +64,38 @@ def update_progress(value, message=""):
 # =========================
 # 🔹 TwelveLabs Video Processing Functions
 # =========================
-def create_index_if_needed(name="video-proc-index"):
-    update_progress(10, "🛠 Creating or fetching index...")
-    try:
-        index = client.indexes.create(
-            index_name=name,
-            models=[IndexesCreateRequestModelsItem(model_name="pegasus1.2", model_options=["visual","audio"])]
-        )
-        update_progress(20, f"✅ Index created")
-        return index.id
-    except Exception:
-        idxs = client.indexes.list()
-        for idx in idxs:
-            if getattr(idx, "index_name","") == name:
-                update_progress(20, f"ℹ️ Using existing index")
-                return idx.id
-        raise RuntimeError("Failed to create or fetch index")
+MODEL_NAME = "pegasus1.6"
 
-def upload_and_index(video_path, index_id):
-    update_progress(25, "📤 Uploading and indexing video...")
+def upload_video(video_path):
+    update_progress(20, "📤 Uploading video...")
     with open(video_path, "rb") as f:
-        task = client.tasks.create(index_id=index_id, video_file=f, request_options={"timeout":300})
-    task_id = task.id
-    update_progress(40, "⏳ Indexing video...")
-    task = client.tasks.wait_for_done(task_id=task_id)
-    if task.status != "ready":
-        raise RuntimeError("Indexing failed: "+str(task.status))
-    update_progress(60, f"🎯 Indexing finished")
-    return task.video_id
+        asset = client.assets.create(
+            method="direct",
+            file=(os.path.basename(video_path), f),
+            request_options={"timeout_in_seconds": 300},
+        )
 
-def call_analyze(video_id, prompt):
-    if hasattr(client, "analyze"):
-        return client.analyze(video_id=video_id, prompt=prompt)
-    elif hasattr(client, "videos") and hasattr(client.videos, "analyze"):
-        return client.videos.analyze(video_id=video_id, prompt=prompt)
-    elif hasattr(client, "video") and hasattr(client.video, "analyze"):
-        return client.video.analyze(video_id=video_id, prompt=prompt)
-    else:
-        raise RuntimeError("No valid analyze method found")
+    # TwelveLabs needs some time to prepare the video before it can be analysed.
+    update_progress(40, "⏳ Preparing video...")
+    deadline = monotonic() + 900
+    while asset.status != "ready":
+        if asset.status == "failed":
+            raise RuntimeError("TwelveLabs could not read this video. Please try another file.")
+        if monotonic() > deadline:
+            raise RuntimeError("TwelveLabs took too long to prepare the video. Please try again later.")
+        sleep(5)
+        asset = client.assets.retrieve(asset.id)
+    update_progress(60, "🎯 Video is ready")
+    return asset.id
 
-def ask_for_steps_json(video_id):
+def analyze_video(asset_id, prompt):
+    return client.analyze(
+        model_name=MODEL_NAME,
+        video=VideoContext_AssetId(asset_id=asset_id),
+        prompt_v_2=AnalyzePromptV2(input_text=prompt),
+    )
+
+def ask_for_steps_json(asset_id):
     update_progress(70, "🔍 Extracting procedural steps (in Malay)...")
     prompt = (
         "You will output STRICT JSON only (no extra text). "
@@ -113,7 +105,7 @@ def ask_for_steps_json(video_id):
         "  description (short paragraph in Malay), tools (array of Malay strings, optional)\n"
         "Do not include commentary or explanation — ONLY the JSON array.\n"
     )
-    res = call_analyze(video_id, prompt)
+    res = analyze_video(asset_id, prompt)
     text = getattr(res,"data",None) or getattr(res,"output",None) or str(res)
     m = re.search(r'(\[.*\])', text, flags=re.DOTALL)
     json_text = m.group(1) if m else text
@@ -224,9 +216,8 @@ if start:
     pptx_filename = base_name + ".pptx"
 
     try:
-        index_id = create_index_if_needed()
-        video_id = upload_and_index(video_path, index_id)
-        steps = ask_for_steps_json(video_id)
+        asset_id = upload_video(video_path)
+        steps = ask_for_steps_json(asset_id)
         doc_path = os.path.join(temp_dir, docx_filename)
         write_docx(steps, out_path=doc_path)
         st.session_state.doc_ready = True

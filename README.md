@@ -39,6 +39,7 @@ The screenshot uses sample data instead of real AI results. This repository prov
 ## Important notes
 
 - Videos are sent to TwelveLabs for processing. Only use videos that you have permission to share.
+- Each video can be up to 200 MB and 1 hour long, with a resolution of at least 360p.
 - The AI may miss steps or describe them incorrectly. Review the result before you use it.
 - The template must contain at least one slide.
 - The PowerPoint file may begin with one extra slide, which you can delete.
